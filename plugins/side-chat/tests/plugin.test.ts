@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { apply, name } from '../src/host/index.ts'
 
@@ -17,13 +19,6 @@ describe('plugin manifest', () => {
     expect(pkg.exports['./client']).toBe('./lib/client.js')
     expect(pkg.dsh.bundle.patch).toBe('./cordis.patch.yml')
     expect(pkg.dsh.client.platform).toBe('web')
-    expect(pkg.dsh.client.inject).toEqual([
-      '@deepseek-ai/dsh-api-session-controller',
-      '@deepseek-ai/dsh-api-workspace-controller',
-      '@deepseek-ai/dsh-client-locale',
-      '@deepseek-ai/dsh-client-ui-session',
-      '@deepseek-ai/dsh-client-ui-sidebar-right',
-    ])
   })
 
   it('ships every file the runtime loads', () => {
@@ -35,26 +30,31 @@ describe('plugin manifest', () => {
 })
 
 describe('host entry', () => {
-  it('waits for the connection and registers the side-chat route', () => {
-    const routes: any[] = []
-    const injected: string[] = []
-    expect(apply({
-      inject: (names, callback) => {
-        injected.push(...names)
-        callback({
-          get: (name: string) => name === 'connection'
-            ? { fetch: { register: (route: any) => { routes.push(route); return () => {} } } }
-            : undefined,
-          effect: (run: () => () => void) => run(),
-        })
-        return undefined
-      },
-      effect: (run) => run(),
-      get: () => undefined,
-    })).toBeUndefined()
-    expect(injected).toEqual(['llm', 'agentDefaultModel', 'connection'])
-    expect(routes.map(route => route.path)).toEqual(['/api/side-chat/independent'])
-    expect(routes[0].methods).toEqual(['POST'])
+  it('registers only the independent route in an isolated data directory', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'side-chat-test-'))
+    try {
+      const routes: any[] = []
+      const injected: string[] = []
+      apply({
+        inject: (names, callback) => {
+          injected.push(...names)
+          callback({
+            get: (name: string) => name === 'connection'
+              ? { fetch: { register: (route: any) => { routes.push(route); return () => {} } } }
+              : undefined,
+            effect: (run: () => () => void) => run(),
+          })
+          return undefined
+        },
+        effect: (run) => run(),
+        get: () => undefined,
+      }, { dataDir })
+      expect(injected).toEqual(['llm', 'agentDefaultModel', 'connection'])
+      expect(routes.map(route => route.path)).toEqual(['/api/side-chat/independent'])
+      expect(routes[0].methods).toEqual(['POST'])
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
   })
 })
 

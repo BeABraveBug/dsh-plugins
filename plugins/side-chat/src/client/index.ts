@@ -8,7 +8,7 @@ import { IndependentPane } from './IndependentPane.tsx'
 import './styles/panel.css'
 
 export const name = 'side-chat'
-export const inject = ['locale', 'slots', 'sidebarRight', 'sidebarRightTabs', 'sessions', 'uiSession', 'workspaces']
+export const inject = ['locale', 'slots', 'sidebarRight', 'sidebarRightTabs', 'sessions']
 
 /** Stable identity of this plugin's single right-sidebar tab type. */
 export const TAB_ID = 'dsh-side-chat'

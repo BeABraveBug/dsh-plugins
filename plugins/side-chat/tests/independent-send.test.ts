@@ -85,6 +85,67 @@ describe('IndependentService.send', () => {
     await expect(api.send(chat.id, { requestId: 'req-1', text: 'q' })).rejects.toThrow('side-chat/model-error')
     expect(store.messages(chat.id)[0]).toMatchObject({ status: 'error', error: 'side-chat/model-error' })
     store.setStatus(chat.id, 'archived', 'manual')
-    await expect(api.send(chat.id, { requestId: 'req-2', text: 'q' })).rejects.toThrow('side-chat/not-open')
+    await expect(api.send(chat.id, { requestId: 'req-2', text: 'q' })).rejects.toThrow('侧聊当前不可发送')
+  })
+})
+
+describe('submission idempotency and archive authority', () => {
+  it('does not call the model again for a completed request id', async () => {
+    const llm = fakeLlm('answer')
+    const { service: api, store } = service(llm)
+    const chat = store.createChat('parent-a')
+    const first = await api.send(chat.id, { requestId: 'req-1', text: 'q' })
+    const again = await api.send(chat.id, { requestId: 'req-1', text: 'q' })
+    expect(first?.messages).toHaveLength(2)
+    expect(again?.messages).toHaveLength(2)
+    expect(llm.calls).toHaveLength(1)
+  })
+
+  it('retries an error with the same request id without adding another question', async () => {
+    let attempt = 0
+    const llm: LlmStreamLike = { stream: () => (async function* () {
+      attempt += 1
+      if (attempt === 1) {
+        yield { type: 'finish', reason: { kind: 'error' } }
+        return
+      }
+      yield { type: 'text-delta', text: 'recovered' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })() }
+    const { service: api, store } = service(llm)
+    const chat = store.createChat('parent-a')
+    await expect(api.send(chat.id, { requestId: 'req-1', text: 'q' })).rejects.toThrow('side-chat/model-error')
+    const recovered = await api.send(chat.id, { requestId: 'req-1', text: 'q' })
+    expect(recovered?.messages.filter(message => message.role === 'user')).toHaveLength(1)
+    expect(recovered?.messages.filter(message => message.role === 'assistant')).toHaveLength(1)
+    expect(attempt).toBe(2)
+  })
+
+  it('archives after the current request finishes and rejects reopening', async () => {
+    let release: (() => void) | undefined
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const llm: LlmStreamLike = { stream: () => (async function* () {
+      await gate
+      yield { type: 'text-delta', text: 'done' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })() }
+    const { service: api, store } = service(llm)
+    const chat = store.createChat('parent-a')
+    const sending = api.send(chat.id, { requestId: 'req-1', text: 'q' })
+    api.setStatus(chat.id, 'archived', 'manual')
+    expect(store.getChat(chat.id)?.status).toBe('archiving')
+    release?.()
+    await sending
+    expect(store.getChat(chat.id)?.status).toBe('archived')
+    expect(() => api.setStatus(chat.id, 'open')).toThrow('已归档侧聊不能恢复编辑')
+  })
+
+  it('only deletes archived chats', () => {
+    const { service: api, store } = service(fakeLlm())
+    const chat = store.createChat('parent-a')
+    expect(() => api.delete(chat.id)).toThrow('只能永久删除已归档侧聊')
+    store.setStatus(chat.id, 'archived', 'manual')
+    api.delete(chat.id)
+    expect(store.getChat(chat.id)).toBeUndefined()
   })
 })

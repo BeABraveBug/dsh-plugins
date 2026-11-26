@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Translate } from './i18n.ts'
-import type { SessionsServiceLike } from './host-api.ts'
+import type { SessionBindingLike, SessionReferenceLike, SessionsServiceLike } from './host-api.ts'
 import type { IndependentApi } from './independent-api.ts'
 import type { IndependentChat, IndependentChatView, IndependentMessage, ModelChoice } from '../shared/independent.ts'
 import { useIndependentChats } from './use-independent-chats.ts'
@@ -19,7 +19,7 @@ function Quotes({ message }: { message: IndependentMessage }) {
   )
 }
 
-function Thread({ view, t }: { view: IndependentChatView; t: Translate }) {
+function Thread({ view, t, retry }: { view: IndependentChatView; t: Translate; retry?: (requestId: string) => void }) {
   return (
     <div className="side-chat-pane__thread">
       {view.messages.length === 0 ? <p className="side-chat-pane__hint">{t('thread.empty')}</p> : null}
@@ -29,7 +29,16 @@ function Thread({ view, t }: { view: IndependentChatView; t: Translate }) {
           <p className="side-chat-pane__text">{message.text}</p>
           <Quotes message={message} />
           {message.status === 'pending' ? <p className="side-chat-pane__hint">{t('thread.running')}</p> : null}
-          {message.status === 'error' ? <p className="side-chat-pane__error">{message.error ?? t('thread.agentFailed')}</p> : null}
+          {message.status === 'error' ? (
+            <p className="side-chat-pane__error">
+              {message.error ?? t('thread.agentFailed')}
+              {message.role === 'user' && message.requestId !== undefined && retry !== undefined ? (
+                <button type="button" className="side-chat-pane__quote-clear" onClick={() => retry(message.requestId!)}>
+                  {t('thread.retry')}
+                </button>
+              ) : null}
+            </p>
+          ) : null}
         </article>
       ))}
     </div>
@@ -40,7 +49,7 @@ function ArchiveBrowser({ api, t, onClose }: { api: IndependentApi; t: Translate
   const [items, setItems] = useState<readonly IndependentChat[] | undefined>(undefined)
   const [selected, setSelected] = useState<IndependentChatView | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
-  useMemo(() => {
+  useEffect(() => {
     if (items !== undefined) return
     void api.archived().then(setItems).catch(cause => setError(String(cause)))
   }, [api, items])
@@ -103,6 +112,35 @@ export function IndependentPane({ sessionId, t, sessions, api }: {
   const [menuOpen, setMenuOpen] = useState(false)
   const [actionsOpen, setActionsOpen] = useState(false)
   const [archiveOpen, setArchiveOpen] = useState(false)
+  const [parentGone, setParentGone] = useState(false)
+  useEffect(() => {
+    let reference: SessionReferenceLike
+    try {
+      reference = sessions.retain(sessionId, { source: 'controllerOperation' })
+    } catch {
+      return
+    }
+    const retained = reference
+    let cancelled = false
+    let unsubscribe = (): void => {}
+    void retained.ready.then((binding: SessionBindingLike) => {
+      if (cancelled) return
+      const check = (): void => {
+        if (binding.session.getSnapshot().removed === true) {
+          setParentGone(true)
+          void api.parentRemoved(sessionId).catch(() => undefined)
+        }
+      }
+      check()
+      unsubscribe = binding.session.subscribe(check)
+    }).catch(() => undefined)
+    return () => {
+      cancelled = true
+      unsubscribe()
+      retained.release()
+    }
+  }, [api, sessionId, sessions])
+
   const view = chats.view
   const chat = view?.chat
   const active = chats.parent?.chats.find(item => item.id === chats.parent?.activeId && item.status === 'open')
@@ -140,18 +178,6 @@ export function IndependentPane({ sessionId, t, sessions, api }: {
             <div className="side-chat-pane__actions" role="menu">
               <button type="button" role="menuitem" className="side-chat-pane__menu-item" onClick={() => { void api.setStatus(chat.id, 'saved'); setActionsOpen(false) }}>{t('panel.close')}</button>
               <button type="button" role="menuitem" className="side-chat-pane__menu-item" onClick={() => { void chats.archive(); setActionsOpen(false) }}>{t('panel.archive')}</button>
-              <button
-                type="button"
-                role="menuitem"
-                className="side-chat-pane__menu-item side-chat-pane__danger"
-                onClick={() => {
-                  if (!window.confirm(t('panel.deletePermanentHint'))) return
-                  setActionsOpen(false)
-                  void api.delete(chat.id)
-                }}
-              >
-                {t('panel.deletePermanent')}
-              </button>
             </div>
           ) : null}
 
@@ -176,6 +202,7 @@ export function IndependentPane({ sessionId, t, sessions, api }: {
             </ul>
           ) : null}
 
+          {parentGone ? <p className="side-chat-pane__banner">{t('thread.parentArchived')}</p> : null}
           {chats.error !== undefined ? (
             <p className="side-chat-pane__error">{chats.error.startsWith('side-chat/model-') ? t('thread.modelFailed') : chats.error}</p>
           ) : null}
@@ -186,7 +213,7 @@ export function IndependentPane({ sessionId, t, sessions, api }: {
             </div>
           ) : (
             <>
-              <Thread view={view} t={t} />
+              <Thread view={view} t={t} retry={(requestId) => { void chats.retry(requestId) }} />
               {chat?.status === 'archived' ? <p className="side-chat-pane__banner">{t('thread.archivedReadonly')}</p> : null}
               {chat?.status === 'archiving' ? <p className="side-chat-pane__banner">{t('thread.archivingWait')}</p> : null}
               {chat?.status === 'open' ? (

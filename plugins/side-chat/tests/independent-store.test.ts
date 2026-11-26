@@ -28,8 +28,8 @@ describe('IndependentStore', () => {
     expect(user).toMatchObject({ role: 'user', text: 'question', status: 'pending' })
     expect(user.quotes.map(quote => quote.id)).toEqual(['q1'])
     expect(db.beginSend(chat.id, { requestId: 'req-1', text: 'question' }).id).toBe(user.id)
-    const assistant = db.completeSend(chat.id, 'req-1', 'answer')
-    expect(assistant).toMatchObject({ role: 'assistant', text: 'answer', status: 'complete' })
+    db.completeSend(chat.id, 'req-1', 'answer')
+    expect(db.messages(chat.id)[1]).toMatchObject({ role: 'assistant', text: 'answer', status: 'complete' })
     expect(db.getChat(chat.id)?.firstSendDone).toBe(true)
     expect(db.messages(chat.id).map(message => message.status)).toEqual(['complete', 'complete'])
   })
@@ -60,5 +60,38 @@ describe('IndependentStore', () => {
       backgroundFromSeq: 1,
       backgroundToSeq: 2,
     })
+  })
+})
+
+describe('IndependentStore integrity', () => {
+  it('reports corrupt quotes instead of returning an empty list', () => {
+    const db = new IndependentStore(':memory:', { now: () => 1 })
+    const chat = db.createChat('parent-a')
+    ;(db as any).db.prepare('UPDATE chats SET pending_quotes = ? WHERE id = ?').run('{bad', chat.id)
+    expect(() => db.getChat(chat.id)).toThrow('侧聊引用记录损坏')
+  })
+
+  it('rejects an unknown stored status', () => {
+    const db = new IndependentStore(':memory:', { now: () => 1 })
+    const chat = db.createChat('parent-a')
+    ;(db as any).db.prepare("UPDATE chats SET status = 'broken' WHERE id = ?").run(chat.id)
+    expect(() => db.listParent('parent-a')).toThrow('侧聊状态无效')
+  })
+
+  it('rejects an unsupported schema version', async () => {
+    const { DatabaseSync } = await import('node:sqlite')
+    const { mkdtempSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = mkdtempSync(join(tmpdir(), 'side-chat-version-'))
+    const file = join(dir, 'db.sqlite')
+    const raw = new DatabaseSync(file)
+    raw.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO meta VALUES ('schema_version','99');")
+    raw.close()
+    try {
+      expect(() => new IndependentStore(file, { now: () => 1 })).toThrow('不支持的侧聊数据版本')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

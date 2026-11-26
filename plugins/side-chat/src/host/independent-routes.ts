@@ -43,6 +43,7 @@ async function dispatch(service: IndependentService, body: unknown): Promise<unk
     case 'ind.delete': service.delete(request.chatId); return { ok: true }
     case 'ind.archived': return service.archived()
     case 'ind.models': return service.models()
+    case 'ind.parentRemoved': service.archiveParent(request.parentId); return { ok: true }
     default: throw new Error('side-chat/bad-request')
   }
 }

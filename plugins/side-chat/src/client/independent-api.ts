@@ -115,6 +115,11 @@ export class IndependentApi {
     return view
   }
 
+  async parentRemoved(parentId: string): Promise<void> {
+    await this.rpc({ op: 'ind.parentRemoved', parentId })
+    this.notify()
+  }
+
   async delete(chatId: string): Promise<void> {
     await this.rpc({ op: 'ind.delete', chatId })
     this.notify()

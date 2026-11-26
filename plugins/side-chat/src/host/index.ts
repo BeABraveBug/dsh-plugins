@@ -15,13 +15,13 @@ interface HostContext {
 }
 
 /** Host half: SQLite-backed independent side chats plus the model gateway. */
-export function apply(ctx: HostContext): void {
-  const dataDir = dirname(defaultStorePath())
+export function apply(ctx: HostContext, options: { dataDir?: string } = {}): void {
+  const dataDir = options.dataDir ?? dirname(defaultStorePath())
   mkdirSync(dataDir, { recursive: true })
-  void rm(defaultStorePath(), { force: true }).catch(() => undefined)
+  if (options.dataDir === undefined) void rm(defaultStorePath(), { force: true }).catch(() => undefined)
 
   ctx.inject(['llm', 'agentDefaultModel'], (scope: any) => {
-    const store = new IndependentStore(join(dataDir, 'sessions.sqlite'))
+    const store = new IndependentStore(join(dataDir, 'side-chat.sqlite3'))
     const service = new IndependentService(store, scope.get('llm'), scope.get('agentDefaultModel'))
     scope.effect(() => () => store.close(), 'side-chat: close independent store')
     registerIndependentRoutes(ctx, service)
