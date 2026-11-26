@@ -106,7 +106,13 @@ export function useIndependentChats(api: IndependentApi, parentId: string, sessi
     } catch (cause) {
       if (viewRef.current?.chat.id === chatId) setError(cause instanceof Error ? cause.message : String(cause))
       const latest = await api.view(chatId).catch(() => undefined)
-      if (latest !== undefined && viewRef.current?.chat.id === chatId) setView(latest)
+      if (latest !== undefined && viewRef.current?.chat.id === chatId) {
+        setView(latest)
+        if (draftRef.current === text) {
+          draftRef.current = latest.chat.draftText
+          setDraftState(draftRef.current)
+        }
+      }
     } finally {
       inFlightChats.current.delete(chatId)
       setSending(chatId, false)

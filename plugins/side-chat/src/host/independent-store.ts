@@ -255,9 +255,17 @@ export class IndependentStore {
   }
 
   setStatus(chatId: string, status: IndependentStatus, reason?: 'manual' | 'parent-removed'): void {
-    this.db.prepare('UPDATE chats SET status = ?, archived_reason = ?, updated_at = ? WHERE id = ?')
-      .run(status, reason ?? null, this.now(), chatId)
-    if (status !== 'open') this.db.prepare('UPDATE parents SET active_id = NULL WHERE active_id = ?').run(chatId)
+    const chat = this.row(chatId)
+    if (chat === undefined) throw new IndependentStoreError('side-chat/not-found', '侧聊不存在。')
+    this.transaction(() => {
+      this.db.prepare('UPDATE chats SET status = ?, archived_reason = ?, updated_at = ? WHERE id = ?')
+        .run(status, reason ?? null, this.now(), chatId)
+      if (status === 'open') return
+      const next = this.db.prepare("SELECT id FROM chats WHERE parent_id = ? AND id <> ? AND status = 'open' ORDER BY created_at ASC LIMIT 1")
+        .get(chat.parent_id, chatId) as { id: string } | undefined
+      this.db.prepare('UPDATE parents SET active_id = ?, updated_at = ? WHERE parent_id = ? AND active_id = ?')
+        .run(next?.id ?? null, this.now(), chat.parent_id, chatId)
+    })
   }
 
   setModel(chatId: string, model?: ModelChoice): void {

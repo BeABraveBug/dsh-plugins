@@ -95,3 +95,16 @@ describe('IndependentStore integrity', () => {
     }
   })
 })
+
+describe('active chat handoff', () => {
+  it('activates another open chat when the active one is closed or archived', () => {
+    const db = store()
+    const first = db.createChat('parent-a')
+    const second = db.createChat('parent-a')
+    expect(db.listParent('parent-a').activeId).toBe(second.id)
+    db.setStatus(second.id, 'saved')
+    expect(db.listParent('parent-a').activeId).toBe(first.id)
+    db.setStatus(first.id, 'archived', 'manual')
+    expect(db.listParent('parent-a').activeId).toBeUndefined()
+  })
+})
