@@ -1,6 +1,6 @@
 {
   "name": "dsh-side-chat",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Side conversation plugin for DeepSeek Harness.",
   "license": "MIT",
   "type": "module",
