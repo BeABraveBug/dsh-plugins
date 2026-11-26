@@ -129,8 +129,26 @@ export class IndependentStore {
   }
 
   private migrate(): void {
+    this.db.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);')
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string } | undefined
+    if (row === undefined) {
+      this.createSchema()
+      this.db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?)").run(String(SCHEMA_VERSION))
+      return
+    }
+    if (row.value !== '1' && row.value !== String(SCHEMA_VERSION)) {
+      throw new IndependentStoreError('side-chat/schema-unsupported', `不支持的侧聊数据版本：${row.value}`)
+    }
+    if (row.value === '1') {
+      this.migrateV1()
+      this.db.prepare("UPDATE meta SET value = ? WHERE key = 'schema_version'").run(String(SCHEMA_VERSION))
+      return
+    }
+    this.createSchema()
+  }
+
+  private createSchema(): void {
     this.db.exec(`
-      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS parents (
         parent_id TEXT PRIMARY KEY,
         active_id TEXT,
@@ -172,16 +190,23 @@ export class IndependentStore {
       CREATE UNIQUE INDEX IF NOT EXISTS messages_request_role
         ON messages(chat_id, request_id, role) WHERE request_id IS NOT NULL;
     `)
-    const row = this.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string } | undefined
-    if (row === undefined) {
-      this.db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?)").run(String(SCHEMA_VERSION))
-      return
-    }
-    if (row.value !== String(SCHEMA_VERSION) && row.value !== '1') {
-      throw new IndependentStoreError('side-chat/schema-unsupported', `不支持的侧聊数据版本：${row.value}`)
-    }
-    if (row.value === '1') {
-      this.db.prepare("UPDATE meta SET value = ? WHERE key = 'schema_version'").run(String(SCHEMA_VERSION))
+  }
+
+  private migrateV1(): void {
+    this.db.exec('PRAGMA foreign_keys = OFF;')
+    try {
+      this.db.exec('BEGIN')
+      this.db.exec('ALTER TABLE messages RENAME TO messages_v1;')
+      this.createSchema()
+      this.db.exec(`INSERT INTO messages (id, chat_id, role, text, quotes, background_text, status, error, request_id, created_at)
+        SELECT id, chat_id, role, text, quotes, background_text, status, error, request_id, created_at FROM messages_v1;`)
+      this.db.exec('DROP TABLE messages_v1;')
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    } finally {
+      this.db.exec('PRAGMA foreign_keys = ON;')
     }
   }
 
@@ -225,6 +250,7 @@ export class IndependentStore {
   }
 
   updateDraft(chatId: string, text: string): void {
+    this.requireOpen(chatId)
     this.db.prepare('UPDATE chats SET draft_text = ?, updated_at = ? WHERE id = ?').run(text, this.now(), chatId)
   }
 
@@ -235,6 +261,7 @@ export class IndependentStore {
   }
 
   setModel(chatId: string, model?: ModelChoice): void {
+    this.requireOpen(chatId)
     this.db.prepare('UPDATE chats SET model_provider = ?, model_id = ?, model_reasoning = ?, updated_at = ? WHERE id = ?')
       .run(model?.provider ?? null, model?.model ?? null, model?.reasoningEffort ?? null, this.now(), chatId)
   }
@@ -246,21 +273,29 @@ export class IndependentStore {
       .run(background.text, background.fromSeq ?? null, background.toSeq ?? null, now, now, chatId)
   }
 
-  addQuote(chatId: string, quote: IndependentQuote): void {
+  private requireOpen(chatId: string): IndependentChat {
     const chat = this.getChat(chatId)
+    if (chat === undefined) throw new IndependentStoreError('side-chat/not-found', '侧聊不存在。')
+    if (chat.status !== 'open') throw new IndependentStoreError('side-chat/not-open', '侧聊当前不可编辑。')
+    return chat
+  }
+
+  addQuote(chatId: string, quote: IndependentQuote): void {
+    const chat = this.requireOpen(chatId)
     if (chat === undefined) throw new IndependentStoreError('side-chat/not-found', '侧聊不存在。')
     const next = [...chat.pendingQuotes.filter(item => item.id !== quote.id), quote]
     this.db.prepare('UPDATE chats SET pending_quotes = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(next), this.now(), chatId)
   }
 
   removeQuote(chatId: string, quoteId: string): void {
-    const chat = this.getChat(chatId)
+    const chat = this.requireOpen(chatId)
     if (chat === undefined) throw new IndependentStoreError('side-chat/not-found', '侧聊不存在。')
     this.db.prepare('UPDATE chats SET pending_quotes = ?, updated_at = ? WHERE id = ?')
       .run(JSON.stringify(chat.pendingQuotes.filter(item => item.id !== quoteId)), this.now(), chatId)
   }
 
   clearQuotes(chatId: string): void {
+    this.requireOpen(chatId)
     this.db.prepare("UPDATE chats SET pending_quotes = '[]', updated_at = ? WHERE id = ?").run(this.now(), chatId)
   }
 
@@ -279,8 +314,8 @@ export class IndependentStore {
       .map(chatOf)
   }
 
-  requestMessage(requestId: string): IndependentMessage | undefined {
-    const row = this.db.prepare("SELECT * FROM messages WHERE request_id = ? AND role = 'user'").get(requestId) as MessageRow | undefined
+  requestMessage(chatId: string, requestId: string): IndependentMessage | undefined {
+    const row = this.db.prepare("SELECT * FROM messages WHERE chat_id = ? AND request_id = ? AND role = 'user'").get(chatId, requestId) as MessageRow | undefined
     return row === undefined ? undefined : messageOf(row)
   }
 
@@ -303,7 +338,7 @@ export class IndependentStore {
     quoteIds?: readonly string[]
     background?: { text: string; fromSeq?: number; toSeq?: number }
   }): IndependentMessage {
-    const existing = this.requestMessage(input.requestId)
+    const existing = this.requestMessage(chatId, input.requestId)
     if (existing !== undefined) return existing
     const chat = this.getChat(chatId)
     if (chat === undefined) throw new IndependentStoreError('side-chat/not-found', '侧聊不存在。')
@@ -327,21 +362,25 @@ export class IndependentStore {
     return message
   }
 
-  retrySend(requestId: string): void {
-    this.db.prepare("UPDATE messages SET status = 'pending', error = NULL WHERE request_id = ? AND role = 'user'").run(requestId)
+  retrySend(chatId: string, requestId: string): void {
+    this.db.prepare("UPDATE messages SET status = 'pending', error = NULL WHERE chat_id = ? AND request_id = ? AND role = 'user'").run(chatId, requestId)
   }
 
   completeSend(chatId: string, requestId: string, text: string): void {
     this.transaction(() => {
-      this.db.prepare("UPDATE messages SET status = 'complete' WHERE request_id = ? AND role = 'user'").run(requestId)
+      this.db.prepare("UPDATE messages SET status = 'complete' WHERE chat_id = ? AND request_id = ? AND role = 'user'").run(chatId, requestId)
       this.db.prepare(`INSERT OR IGNORE INTO messages (chat_id, role, text, quotes, status, request_id, created_at)
         VALUES (?, 'assistant', ?, '[]', 'complete', ?, ?)`).run(chatId, text, requestId, this.now())
       this.db.prepare('UPDATE chats SET first_send_done = 1, updated_at = ? WHERE id = ?').run(this.now(), chatId)
     })
   }
 
-  failSend(requestId: string, error: string): void {
-    this.db.prepare("UPDATE messages SET status = 'error', error = ? WHERE request_id = ? AND role = 'user'").run(error, requestId)
+  failSend(chatId: string, requestId: string, error: string): void {
+    this.db.prepare("UPDATE messages SET status = 'error', error = ? WHERE chat_id = ? AND request_id = ? AND role = 'user'").run(error, chatId, requestId)
+  }
+
+  hasPending(chatId: string): boolean {
+    return this.db.prepare("SELECT 1 FROM messages WHERE chat_id = ? AND status = 'pending' LIMIT 1").get(chatId) !== undefined
   }
 
   deleteChat(chatId: string): void {

@@ -17,8 +17,7 @@ export class IndependentService {
   private finishRecoveredArchives(): void {
     for (const chat of this.store.archived()) {
       if (chat.status !== 'archiving') continue
-      const busy = this.store.messages(chat.id).some(message => message.status === 'pending')
-      if (!busy) this.store.setStatus(chat.id, 'archived', chat.archivedReason ?? 'manual')
+      if (!this.store.hasPending(chat.id)) this.store.setStatus(chat.id, 'archived', chat.archivedReason ?? 'manual')
     }
   }
 
@@ -58,7 +57,7 @@ export class IndependentService {
     if (chat === undefined) throw new IndependentStoreError('side-chat/not-found', '侧聊不存在。')
     if (status === 'archived' || status === 'archiving') {
       if (chat.status === 'archived') return
-      const busy = this.store.messages(chatId).some(message => message.status === 'pending')
+      const busy = this.store.hasPending(chatId)
       this.store.setStatus(chatId, busy ? 'archiving' : 'archived', reason ?? chat.archivedReason ?? 'manual')
       return
     }
@@ -76,7 +75,7 @@ export class IndependentService {
     const chat = this.store.getChat(chatId)
     if (chat === undefined) throw new IndependentStoreError('side-chat/not-found', '侧聊不存在。')
     if (chat.status !== 'archived') throw new IndependentStoreError('side-chat/not-archived', '只能永久删除已归档侧聊。')
-    if (this.store.messages(chatId).some(message => message.status === 'pending')) {
+    if (this.store.hasPending(chatId)) {
       throw new IndependentStoreError('side-chat/busy', '侧聊仍在生成，不能删除。')
     }
     this.store.deleteChat(chatId)
@@ -87,10 +86,14 @@ export class IndependentService {
   }
 
   async send(chatId: string, input: { requestId: string; text: string; quoteIds?: readonly string[]; background?: { text: string; fromSeq?: number; toSeq?: number } }): Promise<IndependentChatView | undefined> {
-    const existing = this.store.requestMessage(input.requestId)
+    const existing = this.store.requestMessage(chatId, input.requestId)
     if (existing?.status === 'complete') return this.store.view(chatId)
     const inFlight = this.inFlight.get(input.requestId)
     if (inFlight !== undefined) return inFlight
+    if (existing?.status === 'pending') {
+      this.store.failSend(chatId, input.requestId, 'side-chat/request-abandoned')
+      return this.store.view(chatId)
+    }
     const promise = this.runSend(chatId, input, existing?.status === 'error')
     this.inFlight.set(input.requestId, promise)
     try {
@@ -106,7 +109,7 @@ export class IndependentService {
     if (chat.status !== 'open') throw new IndependentStoreError('side-chat/not-open', '侧聊当前不可发送。')
     const text = input.text.trim()
     if (text === '') throw new IndependentStoreError('side-chat/empty', '问题不能为空。')
-    if (retry) this.store.retrySend(input.requestId)
+    if (retry) this.store.retrySend(chatId, input.requestId)
     else this.store.beginSend(chatId, { ...input, text })
     try {
       const selection = chat.model ?? this.defaultModel.currentSelection()
@@ -115,7 +118,7 @@ export class IndependentService {
       this.store.completeSend(chatId, input.requestId, reply)
       return await this.finish(chatId, input.requestId)
     } catch (error) {
-      this.store.failSend(input.requestId, error instanceof Error ? error.message : String(error))
+      this.store.failSend(chatId, input.requestId, error instanceof Error ? error.message : String(error))
       await this.finish(chatId, input.requestId)
       throw error
     }
@@ -123,7 +126,7 @@ export class IndependentService {
 
   private async finish(chatId: string, _requestId: string): Promise<IndependentChatView | undefined> {
     const chat = this.store.getChat(chatId)
-    if (chat?.status === 'archiving') this.store.setStatus(chatId, 'archived', chat.archivedReason ?? 'manual')
+    if (chat?.status === 'archiving' && !this.store.hasPending(chatId)) this.store.setStatus(chatId, 'archived', chat.archivedReason ?? 'manual')
     return this.store.view(chatId)
   }
 }

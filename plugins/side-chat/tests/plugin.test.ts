@@ -19,6 +19,11 @@ describe('plugin manifest', () => {
     expect(pkg.exports['./client']).toBe('./lib/client.js')
     expect(pkg.dsh.bundle.patch).toBe('./cordis.patch.yml')
     expect(pkg.dsh.client.platform).toBe('web')
+    expect(pkg.dsh.client.inject).toEqual([
+      '@deepseek-ai/dsh-api-session-controller',
+      '@deepseek-ai/dsh-client-locale',
+      '@deepseek-ai/dsh-client-ui-sidebar-right',
+    ])
   })
 
   it('ships every file the runtime loads', () => {

@@ -62,16 +62,18 @@ function ArchiveBrowser({ api, t, onClose }: { api: IndependentApi; t: Translate
         </div>
         <Thread view={selected} t={t} />
         <p className="side-chat-pane__banner">{selected.chat.status === 'archiving' ? t('thread.archivingWait') : t('thread.archivedReadonly')}</p>
-        <button
-          type="button"
-          className="side-chat-pane__quote-clear"
-          onClick={() => {
-            if (!window.confirm(t('panel.deletePermanentHint'))) return
-            void api.delete(selected.chat.id).then(() => { setSelected(undefined); setItems(undefined) }).catch(cause => setError(String(cause)))
-          }}
-        >
-          {t('panel.deletePermanent')}
-        </button>
+        {selected.chat.status === 'archived' ? (
+          <button
+            type="button"
+            className="side-chat-pane__quote-clear"
+            onClick={() => {
+              if (!window.confirm(t('panel.deletePermanentHint'))) return
+              void api.delete(selected.chat.id).then(() => { setSelected(undefined); setItems(undefined) }).catch(cause => setError(String(cause)))
+            }}
+          >
+            {t('panel.deletePermanent')}
+          </button>
+        ) : null}
       </div>
     )
   }
@@ -213,7 +215,7 @@ export function IndependentPane({ sessionId, t, sessions, api }: {
             </div>
           ) : (
             <>
-              <Thread view={view} t={t} retry={(requestId) => { void chats.retry(requestId) }} />
+              <Thread view={view} t={t} retry={chat?.status === 'open' ? (requestId) => { void chats.retry(requestId) } : undefined} />
               {chat?.status === 'archived' ? <p className="side-chat-pane__banner">{t('thread.archivedReadonly')}</p> : null}
               {chat?.status === 'archiving' ? <p className="side-chat-pane__banner">{t('thread.archivingWait')}</p> : null}
               {chat?.status === 'open' ? (

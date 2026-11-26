@@ -39,7 +39,7 @@ describe('IndependentStore', () => {
     const first = db.createChat('parent-a')
     const second = db.createChat('parent-b')
     db.beginSend(first.id, { requestId: 'req-1', text: 'q' })
-    db.failSend('req-1', 'model failed')
+    db.failSend(first.id, 'req-1', 'model failed')
     expect(db.messages(first.id)[0]).toMatchObject({ status: 'error', error: 'model failed' })
     db.setStatus(first.id, 'archived', 'manual')
     db.setStatus(second.id, 'archiving', 'manual')

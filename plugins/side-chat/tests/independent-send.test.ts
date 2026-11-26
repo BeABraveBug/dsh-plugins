@@ -149,3 +149,50 @@ describe('submission idempotency and archive authority', () => {
     expect(store.getChat(chat.id)).toBeUndefined()
   })
 })
+
+describe('abnormal pending recovery', () => {
+  it('does not call the model for an orphaned pending request', async () => {
+    const llm = fakeLlm()
+    const { service: api, store } = service(llm)
+    const chat = store.createChat('parent-a')
+    store.beginSend(chat.id, { requestId: 'req-1', text: 'q' })
+    const view = await api.send(chat.id, { requestId: 'req-1', text: 'q' })
+    expect(llm.calls).toHaveLength(0)
+    expect(view?.messages[0]).toMatchObject({ status: 'error' })
+  })
+})
+
+describe('v1 migration', () => {
+  it('rebuilds messages with a foreign key before deleting a chat', async () => {
+    const { DatabaseSync } = await import('node:sqlite')
+    const { mkdtempSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = mkdtempSync(join(tmpdir(), 'side-chat-v1-'))
+    const file = join(dir, 'db.sqlite')
+    const raw = new DatabaseSync(file)
+    raw.exec(`
+      CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT INTO meta VALUES ('schema_version','1');
+      CREATE TABLE chats (id TEXT PRIMARY KEY, parent_id TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
+        archived_reason TEXT, draft_text TEXT NOT NULL DEFAULT '', pending_quotes TEXT NOT NULL DEFAULT '[]',
+        model_provider TEXT, model_id TEXT, model_reasoning TEXT, background_text TEXT, background_from_seq INTEGER,
+        background_to_seq INTEGER, background_created_at INTEGER, first_send_done INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+      CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, role TEXT NOT NULL,
+        text TEXT NOT NULL, quotes TEXT NOT NULL DEFAULT '[]', background_text TEXT, status TEXT NOT NULL,
+        error TEXT, request_id TEXT, created_at INTEGER NOT NULL);
+      INSERT INTO chats (id,parent_id,title,status,created_at,updated_at) VALUES ('c1','p','t','archived',1,1);
+      INSERT INTO messages (chat_id,role,text,status,created_at) VALUES ('c1','user','q','complete',1);
+    `)
+    raw.close()
+    try {
+      const db = new IndependentStore(file, { now: () => 2 })
+      db.deleteChat('c1')
+      expect(db.messages('c1')).toEqual([])
+      db.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
