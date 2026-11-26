@@ -3,12 +3,12 @@ import { DICT_EN, DICT_ZH, NAMESPACE } from './i18n.ts'
 import { OpenSideChatButton } from './OpenSideChatButton.tsx'
 import { SelectionQuoteLayer } from './SelectionQuoteLayer.tsx'
 import type { Translate } from './i18n.ts'
-import type { SessionsServiceLike, UiSessionServiceLike, WorkspacesServiceLike } from './host-api.ts'
+import type { SessionsServiceLike } from './host-api.ts'
 import { IndependentPane } from './IndependentPane.tsx'
 import './styles/panel.css'
 
 export const name = 'side-chat'
-export const inject = ['locale', 'slots', 'sidebarRight', 'sidebarRightTabs', 'sessions', 'uiSession', 'workspaces']
+export const inject = ['locale', 'slots', 'sidebarRight', 'sidebarRightTabs', 'sessions']
 
 /** Stable identity of this plugin's single right-sidebar tab type. */
 export const TAB_ID = 'dsh-side-chat'
@@ -39,8 +39,6 @@ interface ClientContext {
     }): () => void
   }
   readonly sessions: SessionsServiceLike
-  readonly workspaces: WorkspacesServiceLike
-  readonly uiSession: UiSessionServiceLike
   readonly sidebarRight: {
     readonly mounted: { getSnapshot(): string | undefined; subscribe(listener: () => void): () => void }
     openTab(kind: string): unknown

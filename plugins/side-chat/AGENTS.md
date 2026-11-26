@@ -27,13 +27,14 @@ side-chat/
 
 独立侧聊已接入：SQLite 保存侧聊与消息、DSH 默认模型文字问答、每侧聊模型覆盖、全量历史发送、首轮主会话背景、归档等待与统一归档。旧版 DSH 侧聊不迁移；旧 `state.json` 启动时清理。真实模型、断网、并行与长历史仍待验证。
 
-- Host 权威数据：`$DSH_HOME/side-chat/sessions.sqlite`，未设置 `DSH_HOME` 时为 `~/.dsh/side-chat/sessions.sqlite`。
+- Host 权威数据：`$DSH_HOME/side-chat/side-chat.sqlite3`，未设置 `DSH_HOME` 时为 `~/.dsh/side-chat/side-chat.sqlite3`。
 - 不创建 DSH 原生会话；不调用工作区工具；模型凭据由 DSH 解析，插件不保存。
 - 模型：默认 `agentDefaultModel` 当前选择；侧聊可覆盖 provider/model/reasoningEffort，只影响该侧聊。
 - 历史全量发送，不做 V1 截断/压缩；模型上下文不足时报错并保留输入。自动/主动压缩是后续功能。
+- 提交按 `requestId` 幂等，重复请求不重复调用模型；失败请求复用一个用户消息重试。接受提交在事务内清草稿与本轮引用。
 - 背景：首轮无引用时从 Parent 完成正文按 8000 字符取材，冻结快照；有引用时不附加；后续不自动补入；正文不在侧聊消息区显示。
-- 管理状态：`open / saved / archiving / archived`。归档请求立即禁止新提交；有生成中消息时先等待，完成后只读。统一归档跨 Parent 查询，不创建会话。
-- 永久删除只删除插件侧聊、消息与引用，必须独立确认；旧 DSH 会话不处理。
+- 管理状态：`open / saved / archiving / archived`。Host 校验流转；归档请求立即禁止新提交，有生成中请求时先 `archiving`，请求结束后 Host 转只读。主会话 `removed` 时客户端请求 Host 归档该 Parent 的侧聊。统一归档跨 Parent 查询。
+- 只有 `archived` 侧聊可永久删除；删除只移除插件侧聊、消息与引用，必须独立确认；旧 DSH 会话不处理。
 - 旧版 `state.json` 清理；旧 DSH 侧聊保留原工作区，不导入、不列出、不删除。
 
 ### 选文引用

@@ -70,3 +70,4 @@ export type IndependentRpcRequest =
   | { readonly op: 'ind.delete'; readonly chatId: string }
   | { readonly op: 'ind.archived' }
   | { readonly op: 'ind.models' }
+  | { readonly op: 'ind.parentRemoved'; readonly parentId: string }

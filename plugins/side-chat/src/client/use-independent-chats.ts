@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { IndependentApi, ModelCatalog } from './independent-api.ts'
 import type { SessionsServiceLike } from './host-api.ts'
 import type { IndependentChat, IndependentChatView, IndependentParentState, ModelChoice } from '../shared/independent.ts'
@@ -16,6 +16,7 @@ export interface IndependentChatsState {
   readonly create: () => Promise<void>
   readonly setDraft: (text: string) => void
   readonly send: () => Promise<void>
+  readonly retry: (requestId: string) => Promise<void>
   readonly removeQuote: (quoteId: string) => Promise<void>
   readonly clearQuotes: () => Promise<void>
   readonly archive: () => Promise<void>
@@ -26,17 +27,26 @@ export function useIndependentChats(api: IndependentApi, parentId: string, sessi
   const [parent, setParent] = useState<IndependentParentState | undefined>(undefined)
   const [view, setView] = useState<IndependentChatView | undefined>(undefined)
   const [draft, setDraftState] = useState('')
-  const [sending, setSending] = useState(false)
+  const [sendingIds, setSendingIds] = useState<Readonly<Record<string, boolean>>>({})
   const [error, setError] = useState<string | undefined>(undefined)
   const [models, setModels] = useState<ModelCatalog | undefined>(undefined)
+  const viewRef = useRef<IndependentChatView | undefined>(undefined)
+  const requestsRef = useRef(new Map<string, { requestId: string; text: string }>())
+  const draftRef = useRef('')
+  const inFlightChats = useRef(new Set<string>())
 
-  const active: IndependentChat | undefined = parent?.chats.find(chat => chat.id === parent.activeId && chat.status === 'open')
+  useEffect(() => { viewRef.current = view }, [view])
 
   const loadView = useCallback(async (chatId: string | undefined): Promise<void> => {
     if (chatId === undefined) { setView(undefined); setDraftState(''); return }
     const next = await api.view(chatId)
+    const sameChat = viewRef.current?.chat.id === chatId
+    const dirty = sameChat && draftRef.current !== (viewRef.current?.chat.draftText ?? '')
     setView(next)
-    setDraftState(next?.chat.draftText ?? '')
+    if (!dirty) {
+      draftRef.current = next?.chat.draftText ?? ''
+      setDraftState(draftRef.current)
+    }
   }, [api])
 
   const refresh = useCallback(async (): Promise<void> => {
@@ -54,15 +64,8 @@ export function useIndependentChats(api: IndependentApi, parentId: string, sessi
   useEffect(() => {
     void refresh()
     void api.models().then(setModels).catch(() => undefined)
-    const unsubscribe = api.subscribe(() => { void refresh() })
-    return unsubscribe
+    return api.subscribe(() => { void refresh() })
   }, [api, refresh])
-
-  useEffect(() => {
-    if (view?.chat.status === 'archiving' && !view.messages.some(message => message.status === 'pending')) {
-      void api.setStatus(view.chat.id, 'archived', view.chat.archivedReason ?? 'manual').catch(() => undefined)
-    }
-  }, [api, view])
 
   const select = useCallback(async (chatId: string): Promise<void> => {
     await api.setActive(parentId, chatId)
@@ -73,50 +76,90 @@ export function useIndependentChats(api: IndependentApi, parentId: string, sessi
   }, [api, parentId])
 
   const setDraft = useCallback((text: string): void => {
+    draftRef.current = text
     setDraftState(text)
     if (view !== undefined) void api.draft(view.chat.id, text).catch(() => undefined)
   }, [api, view])
 
-  const send = useCallback(async (): Promise<void> => {
-    if (view === undefined || sending) return
-    const text = draft.trim()
-    if (text === '') return
-    setSending(true)
+  const setSending = useCallback((chatId: string, value: boolean): void => {
+    setSendingIds(previous => {
+      const next = { ...previous }
+      if (value) next[chatId] = true
+      else delete next[chatId]
+      return next
+    })
+  }, [])
+
+  const submit = useCallback(async (chatId: string, requestId: string, text: string, quoteIds: readonly string[], background?: { text: string; fromSeq?: number; toSeq?: number }): Promise<void> => {
+    if (!inFlightChats.current.has(chatId)) inFlightChats.current.add(chatId)
+    setSending(chatId, true)
     setError(undefined)
     try {
-      let background: { text: string; fromSeq?: number; toSeq?: number } | undefined
-      if (!view.chat.firstSendDone && view.chat.pendingQuotes.length === 0) {
-        if (view.chat.backgroundText !== undefined && view.chat.backgroundText !== '') {
-          background = {
-            text: view.chat.backgroundText,
-            ...(view.chat.backgroundFromSeq === undefined ? {} : { fromSeq: view.chat.backgroundFromSeq }),
-            ...(view.chat.backgroundToSeq === undefined ? {} : { toSeq: view.chat.backgroundToSeq }),
-          }
-        } else {
-          try {
-            const snapshot = await buildParentBackground(sessions, parentId)
-            if (snapshot.text !== '') background = snapshot
-          } catch (cause) {
-            setError(cause instanceof Error ? cause.message : String(cause))
-            return
-          }
+      const next = await api.send(chatId, requestId, text, quoteIds, background)
+      const tracked = requestsRef.current.get(chatId)
+      if (tracked?.requestId === requestId) requestsRef.current.delete(chatId)
+      if (viewRef.current?.chat.id === chatId) {
+        setView(next)
+        draftRef.current = next?.chat.draftText ?? ''
+        setDraftState(draftRef.current)
+      }
+    } catch (cause) {
+      if (viewRef.current?.chat.id === chatId) setError(cause instanceof Error ? cause.message : String(cause))
+      const latest = await api.view(chatId).catch(() => undefined)
+      if (latest !== undefined && viewRef.current?.chat.id === chatId) {
+        setView(latest)
+        if (draftRef.current === text) {
+          draftRef.current = latest.chat.draftText
+          setDraftState(draftRef.current)
         }
       }
-      const requestId = `side-chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
-      const next = await api.send(view.chat.id, requestId, text, view.chat.pendingQuotes.map(quote => quote.id), background)
-      setView(next)
-      setDraftState(next.chat.draftText)
-      if (next.chat.status === 'archiving') await api.setStatus(next.chat.id, 'archived', next.chat.archivedReason ?? 'manual')
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-      if (view !== undefined) {
-        const latest = await api.view(view.chat.id).catch(() => undefined)
-        if (latest !== undefined) setView(latest)
-      }
     } finally {
-      setSending(false)
+      inFlightChats.current.delete(chatId)
+      setSending(chatId, false)
     }
-  }, [api, draft, parentId, sending, sessions, view])
+  }, [api, setSending])
+
+  const send = useCallback(async (): Promise<void> => {
+    if (view === undefined || inFlightChats.current.has(view.chat.id)) return
+    const text = draft.trim()
+    if (text === '') return
+    inFlightChats.current.add(view.chat.id)
+    setSending(view.chat.id, true)
+    let background: { text: string; fromSeq?: number; toSeq?: number } | undefined
+    if (!view.chat.firstSendDone && view.chat.pendingQuotes.length === 0) {
+      if (view.chat.backgroundText !== undefined && view.chat.backgroundText !== '') {
+        background = {
+          text: view.chat.backgroundText,
+          ...(view.chat.backgroundFromSeq === undefined ? {} : { fromSeq: view.chat.backgroundFromSeq }),
+          ...(view.chat.backgroundToSeq === undefined ? {} : { toSeq: view.chat.backgroundToSeq }),
+        }
+      } else {
+        try {
+          const snapshot = await buildParentBackground(sessions, parentId)
+          if (snapshot.text !== '') background = snapshot
+        } catch (cause) {
+          inFlightChats.current.delete(view.chat.id)
+          setSending(view.chat.id, false)
+          setError(cause instanceof Error ? cause.message : String(cause))
+          return
+        }
+      }
+    }
+    const tracked = requestsRef.current.get(view.chat.id)
+    const requestId = tracked?.text === text
+      ? tracked.requestId
+      : `side-chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+    requestsRef.current.set(view.chat.id, { requestId, text })
+    await submit(view.chat.id, requestId, text, view.chat.pendingQuotes.map(quote => quote.id), background)
+  }, [draft, parentId, sendingIds, sessions, submit, view])
+
+  const retry = useCallback(async (requestId: string): Promise<void> => {
+    if (view === undefined || inFlightChats.current.has(view.chat.id)) return
+    const message = view.messages.find(item => item.role === 'user' && item.requestId === requestId)
+    if (message === undefined) return
+    requestsRef.current.set(view.chat.id, { requestId, text: message.text })
+    await submit(view.chat.id, requestId, message.text, message.quotes.map(quote => quote.id), message.backgroundText === undefined ? undefined : { text: message.backgroundText })
+  }, [sendingIds, submit, view])
 
   const removeQuote = useCallback(async (quoteId: string): Promise<void> => {
     if (view !== undefined) await api.removeQuote(view.chat.id, quoteId)
@@ -127,17 +170,15 @@ export function useIndependentChats(api: IndependentApi, parentId: string, sessi
   }, [api, view])
 
   const archive = useCallback(async (): Promise<void> => {
-    if (view === undefined) return
-    const busy = sending || view.messages.some(message => message.status === 'pending')
-    await api.setStatus(view.chat.id, busy ? 'archiving' : 'archived', 'manual')
-  }, [api, sending, view])
+    if (view !== undefined) await api.setStatus(view.chat.id, 'archiving', 'manual')
+  }, [api, view])
 
   const setModel = useCallback(async (model: ModelChoice | undefined): Promise<void> => {
     if (view !== undefined) await api.setModel(view.chat.id, model)
   }, [api, view])
 
   return {
-    parent, view, draft, sending, error, models,
-    refresh, select, create, setDraft, send, removeQuote, clearQuotes, archive, setModel,
+    parent, view, draft, sending: view !== undefined && sendingIds[view.chat.id] === true, error, models,
+    refresh, select, create, setDraft, send, retry, removeQuote, clearQuotes, archive, setModel,
   }
 }

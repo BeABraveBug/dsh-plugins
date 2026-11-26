@@ -85,6 +85,114 @@ describe('IndependentService.send', () => {
     await expect(api.send(chat.id, { requestId: 'req-1', text: 'q' })).rejects.toThrow('side-chat/model-error')
     expect(store.messages(chat.id)[0]).toMatchObject({ status: 'error', error: 'side-chat/model-error' })
     store.setStatus(chat.id, 'archived', 'manual')
-    await expect(api.send(chat.id, { requestId: 'req-2', text: 'q' })).rejects.toThrow('side-chat/not-open')
+    await expect(api.send(chat.id, { requestId: 'req-2', text: 'q' })).rejects.toThrow('侧聊当前不可发送')
+  })
+})
+
+describe('submission idempotency and archive authority', () => {
+  it('does not call the model again for a completed request id', async () => {
+    const llm = fakeLlm('answer')
+    const { service: api, store } = service(llm)
+    const chat = store.createChat('parent-a')
+    const first = await api.send(chat.id, { requestId: 'req-1', text: 'q' })
+    const again = await api.send(chat.id, { requestId: 'req-1', text: 'q' })
+    expect(first?.messages).toHaveLength(2)
+    expect(again?.messages).toHaveLength(2)
+    expect(llm.calls).toHaveLength(1)
+  })
+
+  it('retries an error with the same request id without adding another question', async () => {
+    let attempt = 0
+    const llm: LlmStreamLike = { stream: () => (async function* () {
+      attempt += 1
+      if (attempt === 1) {
+        yield { type: 'finish', reason: { kind: 'error' } }
+        return
+      }
+      yield { type: 'text-delta', text: 'recovered' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })() }
+    const { service: api, store } = service(llm)
+    const chat = store.createChat('parent-a')
+    await expect(api.send(chat.id, { requestId: 'req-1', text: 'q' })).rejects.toThrow('side-chat/model-error')
+    const recovered = await api.send(chat.id, { requestId: 'req-1', text: 'q' })
+    expect(recovered?.messages.filter(message => message.role === 'user')).toHaveLength(1)
+    expect(recovered?.messages.filter(message => message.role === 'assistant')).toHaveLength(1)
+    expect(attempt).toBe(2)
+  })
+
+  it('archives after the current request finishes and rejects reopening', async () => {
+    let release: (() => void) | undefined
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const llm: LlmStreamLike = { stream: () => (async function* () {
+      await gate
+      yield { type: 'text-delta', text: 'done' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })() }
+    const { service: api, store } = service(llm)
+    const chat = store.createChat('parent-a')
+    const sending = api.send(chat.id, { requestId: 'req-1', text: 'q' })
+    api.setStatus(chat.id, 'archived', 'manual')
+    expect(store.getChat(chat.id)?.status).toBe('archiving')
+    release?.()
+    await sending
+    expect(store.getChat(chat.id)?.status).toBe('archived')
+    expect(() => api.setStatus(chat.id, 'open')).toThrow('已归档侧聊不能恢复编辑')
+  })
+
+  it('only deletes archived chats', () => {
+    const { service: api, store } = service(fakeLlm())
+    const chat = store.createChat('parent-a')
+    expect(() => api.delete(chat.id)).toThrow('只能永久删除已归档侧聊')
+    store.setStatus(chat.id, 'archived', 'manual')
+    api.delete(chat.id)
+    expect(store.getChat(chat.id)).toBeUndefined()
+  })
+})
+
+describe('abnormal pending recovery', () => {
+  it('does not call the model for an orphaned pending request', async () => {
+    const llm = fakeLlm()
+    const { service: api, store } = service(llm)
+    const chat = store.createChat('parent-a')
+    store.beginSend(chat.id, { requestId: 'req-1', text: 'q' })
+    const view = await api.send(chat.id, { requestId: 'req-1', text: 'q' })
+    expect(llm.calls).toHaveLength(0)
+    expect(view?.messages[0]).toMatchObject({ status: 'error' })
+  })
+})
+
+describe('v1 migration', () => {
+  it('rebuilds messages with a foreign key before deleting a chat', async () => {
+    const { DatabaseSync } = await import('node:sqlite')
+    const { mkdtempSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = mkdtempSync(join(tmpdir(), 'side-chat-v1-'))
+    const file = join(dir, 'db.sqlite')
+    const raw = new DatabaseSync(file)
+    raw.exec(`
+      CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT INTO meta VALUES ('schema_version','1');
+      CREATE TABLE chats (id TEXT PRIMARY KEY, parent_id TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
+        archived_reason TEXT, draft_text TEXT NOT NULL DEFAULT '', pending_quotes TEXT NOT NULL DEFAULT '[]',
+        model_provider TEXT, model_id TEXT, model_reasoning TEXT, background_text TEXT, background_from_seq INTEGER,
+        background_to_seq INTEGER, background_created_at INTEGER, first_send_done INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+      CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, role TEXT NOT NULL,
+        text TEXT NOT NULL, quotes TEXT NOT NULL DEFAULT '[]', background_text TEXT, status TEXT NOT NULL,
+        error TEXT, request_id TEXT, created_at INTEGER NOT NULL);
+      INSERT INTO chats (id,parent_id,title,status,created_at,updated_at) VALUES ('c1','p','t','archived',1,1);
+      INSERT INTO messages (chat_id,role,text,status,created_at) VALUES ('c1','user','q','complete',1);
+    `)
+    raw.close()
+    try {
+      const db = new IndependentStore(file, { now: () => 2 })
+      db.deleteChat('c1')
+      expect(db.messages('c1')).toEqual([])
+      db.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

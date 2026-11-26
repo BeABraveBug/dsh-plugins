@@ -35,7 +35,7 @@ const exports = registration.factory(specifier => {
 assert.deepEqual([...new Set(attempts)].sort(), ['react', 'react/jsx-runtime'])
 assert.ok(styles.length > 0, 'The entry must install its CSS without external files')
 assert.equal(exports.name, 'side-chat')
-assert.deepEqual([...exports.inject], ['locale', 'slots', 'sidebarRight', 'sidebarRightTabs', 'sessions', 'uiSession', 'workspaces'])
+assert.deepEqual([...exports.inject], ['locale', 'slots', 'sidebarRight', 'sidebarRightTabs', 'sessions'])
 
 const dictionaries = new Map()
 const tabTypes = []
