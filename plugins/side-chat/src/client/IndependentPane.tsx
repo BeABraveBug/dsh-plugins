@@ -31,7 +31,9 @@ function Thread({ view, t, retry }: { view: IndependentChatView; t: Translate; r
           {message.status === 'pending' ? <p className="side-chat-pane__hint">{t('thread.running')}</p> : null}
           {message.status === 'error' ? (
             <p className="side-chat-pane__error">
-              {message.error ?? t('thread.agentFailed')}
+              {message.error?.includes('model-context-exceeded') || message.error?.includes('context_length')
+                ? t('thread.contextExceeded')
+                : message.error ?? t('thread.agentFailed')}
               {message.role === 'user' && message.requestId !== undefined && retry !== undefined ? (
                 <button type="button" className="side-chat-pane__quote-clear" onClick={() => retry(message.requestId!)}>
                   {t('thread.retry')}
@@ -62,13 +64,14 @@ function ArchiveBrowser({ api, t, onClose }: { api: IndependentApi; t: Translate
         </div>
         <Thread view={selected} t={t} />
         <p className="side-chat-pane__banner">{selected.chat.status === 'archiving' ? t('thread.archivingWait') : t('thread.archivedReadonly')}</p>
+        {error !== undefined ? <p className="side-chat-pane__error">{t('panel.deleteFailed')}: {error}</p> : null}
         {selected.chat.status === 'archived' ? (
           <button
             type="button"
             className="side-chat-pane__quote-clear"
             onClick={() => {
               if (!window.confirm(t('panel.deletePermanentHint'))) return
-              void api.delete(selected.chat.id).then(() => { setSelected(undefined); setItems(undefined) }).catch(cause => setError(String(cause)))
+              void api.delete(selected.chat.id).then(() => { setError(undefined); setSelected(undefined); setItems(undefined) }).catch(cause => setError(String(cause)))
             }}
           >
             {t('panel.deletePermanent')}
@@ -92,7 +95,7 @@ function ArchiveBrowser({ api, t, onClose }: { api: IndependentApi; t: Translate
             <button
               type="button"
               className="side-chat-pane__menu-item"
-              onClick={() => { void api.view(item.id).then(setSelected).catch(cause => setError(String(cause))) }}
+              onClick={() => { setError(undefined); void api.view(item.id).then(setSelected).catch(cause => setError(String(cause))) }}
             >
               <span>{item.title}</span>
               <span className="side-chat-pane__menu-badge">{item.status === 'archiving' ? t('panel.archiving') : item.parentSessionId.slice(0, 12)}</span>
@@ -206,7 +209,13 @@ export function IndependentPane({ sessionId, t, sessions, api }: {
 
           {parentGone ? <p className="side-chat-pane__banner">{t('thread.parentArchived')}</p> : null}
           {chats.error !== undefined ? (
-            <p className="side-chat-pane__error">{chats.error.startsWith('side-chat/model-') ? t('thread.modelFailed') : chats.error}</p>
+            <p className="side-chat-pane__error">
+              {chats.error.includes('model-context-exceeded') || chats.error.includes('context_length')
+                ? t('thread.contextExceeded')
+                : chats.error.startsWith('side-chat/model-')
+                  ? t('thread.modelFailed')
+                  : chats.error}
+            </p>
           ) : null}
           {view === undefined ? (
             <div className="side-chat-pane__body">

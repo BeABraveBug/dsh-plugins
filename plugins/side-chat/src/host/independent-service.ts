@@ -86,20 +86,21 @@ export class IndependentService {
   }
 
   async send(chatId: string, input: { requestId: string; text: string; quoteIds?: readonly string[]; background?: { text: string; fromSeq?: number; toSeq?: number } }): Promise<IndependentChatView | undefined> {
+    const key = `${chatId}\u0000${input.requestId}`
     const existing = this.store.requestMessage(chatId, input.requestId)
     if (existing?.status === 'complete') return this.store.view(chatId)
-    const inFlight = this.inFlight.get(input.requestId)
+    const inFlight = this.inFlight.get(key)
     if (inFlight !== undefined) return inFlight
     if (existing?.status === 'pending') {
       this.store.failSend(chatId, input.requestId, 'side-chat/request-abandoned')
       return this.store.view(chatId)
     }
     const promise = this.runSend(chatId, input, existing?.status === 'error')
-    this.inFlight.set(input.requestId, promise)
+    this.inFlight.set(key, promise)
     try {
       return await promise
     } finally {
-      this.inFlight.delete(input.requestId)
+      this.inFlight.delete(key)
     }
   }
 

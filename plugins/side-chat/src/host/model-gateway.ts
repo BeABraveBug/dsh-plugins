@@ -71,7 +71,15 @@ export async function generateReply(llm: LlmStreamLike, input: GenerateInput): P
   for await (const raw of stream) {
     const chunk = raw as { type?: unknown; text?: unknown; reason?: { kind?: unknown } }
     if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
-    if (chunk.type === 'finish' && typeof chunk.reason?.kind === 'string') finishKind = chunk.reason.kind
+    if (chunk.type === 'finish' && typeof chunk.reason?.kind === 'string') {
+      finishKind = chunk.reason.kind
+      const failure = (chunk.reason as { failure?: { code?: unknown; message?: unknown } }).failure
+      const detail = [failure?.code, failure?.message].filter(value => typeof value === 'string').join(' ')
+      if (/context[_ ]?length|context window|too many tokens|maximum context/i.test(detail)) {
+        throw new Error('side-chat/model-context-exceeded')
+      }
+      if (detail !== '') throw new Error(`side-chat/model-${chunk.reason.kind}: ${detail}`)
+    }
   }
   if (finishKind !== 'stop') throw new Error(`side-chat/model-${finishKind ?? 'incomplete'}`)
   if (text.trim() === '') throw new Error('side-chat/model-empty')

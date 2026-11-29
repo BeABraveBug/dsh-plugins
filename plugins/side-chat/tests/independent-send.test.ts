@@ -39,6 +39,14 @@ describe('independent model gateway', () => {
     expect(exchanges[1]).toMatchObject({ role: 'assistant', content: [{ type: 'text', text: 'a' }] })
   })
 
+  it('reports a context-length rejection distinctly', async () => {
+    const llm: LlmStreamLike = { stream: () => (async function* () {
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'context_length_exceeded', message: 'too long' } } }
+    })() }
+    await expect(generateReply(llm, { selection: { provider: 'p', model: 'm' }, messages: [] }))
+      .rejects.toThrow('side-chat/model-context-exceeded')
+  })
+
   it('collects the reply and rejects non-stop finishes', async () => {
     const llm = fakeLlm('reply')
     await expect(generateReply(llm, { selection: { provider: 'p', model: 'm' }, messages: [] }))
@@ -194,5 +202,35 @@ describe('v1 migration', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('in-flight request ownership', () => {
+  it('does not return another chat result for the same request id', async () => {
+    const gates = new Map<string, () => void>()
+    const llm: LlmStreamLike = {
+      stream: (options: any) => {
+        const last = options.messages[options.messages.length - 1].content[0].text as string
+        return (async function* () {
+          await new Promise<void>(resolve => gates.set(last.includes('A') ? 'A' : 'B', resolve))
+          yield { type: 'text-delta', text: last.includes('A') ? 'answer A' : 'answer B' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        })()
+      },
+    }
+    const { service: api, store } = service(llm)
+    const a = store.createChat('parent-a')
+    const b = store.createChat('parent-b')
+    const sendA = api.send(a.id, { requestId: 'same-id', text: 'question A' })
+    const sendB = api.send(b.id, { requestId: 'same-id', text: 'question B' })
+    await new Promise(resolve => setTimeout(resolve, 10))
+    gates.get('B')?.()
+    gates.get('A')?.()
+    const [viewA, viewB] = await Promise.all([sendA, sendB])
+    expect(viewA?.chat.id).toBe(a.id)
+    expect(viewB?.chat.id).toBe(b.id)
+    expect(viewA?.messages.map(message => message.text)).toContain('answer A')
+    expect(viewB?.messages.map(message => message.text)).toContain('answer B')
+    expect(viewB?.messages.some(message => message.text.includes('A'))).toBe(false)
   })
 })
