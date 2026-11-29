@@ -27,16 +27,18 @@ bookshelf/
 
 - Host 侧是书目和阅读状态的唯一写入者；Client 只通过 `ctx.connection` 上已认证的精确 Fetch 路由读写。
 - 插件只读取原文件，不复制、修改、移动或删除原文件。
-- 记录保存在 `$DSH_HOME/bookshelf/library.json`，不进入源码或发布产物。
+- 书目、笔记和问答消息分别保存在 `$DSH_HOME/bookshelf/` 下的 `library.json`、`notes.json` 和 `conversations.json`，不进入源码或发布产物。
 - Client 不直接访问 `ctx`；组件通过 `apply` 闭包提供的普通回调和数据工作。
 
 ## 开发命令
 
+在原项目的 `.worktree/bookshelf/plugins/bookshelf/` 中运行下列命令。按本插件的 `packageManager` 使用 pnpm，依赖版本以本目录的 `pnpm-lock.yaml` 为准。开发分支和提交步骤见原项目根目录的 `docs/versioning-and-releases.md`。
+
 ```sh
-pnpm install
-pnpm --filter dsh-bookshelf typecheck
-pnpm --filter dsh-bookshelf test
-pnpm --filter dsh-bookshelf build
+pnpm install --frozen-lockfile
+pnpm run typecheck
+pnpm run test
+pnpm run build
 ```
 
 `lib/` 是构建产物。安装到 DSH profile 前先执行 build。

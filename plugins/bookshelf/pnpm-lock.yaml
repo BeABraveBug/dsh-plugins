@@ -6,9 +6,7 @@ settings:
 
 importers:
 
-  .: {}
-
-  plugins/bookshelf:
+  .:
     devDependencies:
       '@types/node':
         specifier: ^22.10.0
