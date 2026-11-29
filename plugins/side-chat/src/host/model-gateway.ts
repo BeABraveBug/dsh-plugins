@@ -74,8 +74,12 @@ export async function generateReply(llm: LlmStreamLike, input: GenerateInput): P
     if (chunk.type === 'finish' && typeof chunk.reason?.kind === 'string') {
       finishKind = chunk.reason.kind
       const failure = (chunk.reason as { failure?: { code?: unknown; message?: unknown } }).failure
-      const detail = [failure?.code, failure?.message].filter(value => typeof value === 'string').join(' ')
-      if (/context[_ ]?length|context[_ ]?window|too many tokens|maximum context|input is too long|too long/i.test(detail)) {
+      const code = typeof failure?.code === 'string' ? failure.code : ''
+      const message = typeof failure?.message === 'string' ? failure.message : ''
+      const detail = [code, message].filter(value => value !== '').join(' ')
+      const structuredContext = /^CONTEXT(_WINDOW|_LENGTH)_EXCEEDED$/i.test(code)
+      const textContext = /context[_ ]?(length|window)|maximum context|too many tokens|input is too long/i.test(message)
+      if (structuredContext || textContext) {
         throw new Error('side-chat/model-context-exceeded')
       }
       if (detail !== '') throw new Error(`side-chat/model-${chunk.reason.kind}: ${detail}`)

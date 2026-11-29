@@ -55,6 +55,14 @@ describe('independent model gateway', () => {
       .rejects.toThrow('side-chat/model-context-exceeded')
   })
 
+  it('does not treat a credential error containing "too long" as context overflow', async () => {
+    const llm: LlmStreamLike = { stream: () => (async function* () {
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'invalid_api_key', message: 'API key is too long' } } }
+    })() }
+    await expect(generateReply(llm, { selection: { provider: 'p', model: 'm' }, messages: [] }))
+      .rejects.toThrow('side-chat/model-error')
+  })
+
   it('collects the reply and rejects non-stop finishes', async () => {
     const llm = fakeLlm('reply')
     await expect(generateReply(llm, { selection: { provider: 'p', model: 'm' }, messages: [] }))
