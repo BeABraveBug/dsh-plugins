@@ -39,6 +39,7 @@ export const DICT_ZH: Record<string, string> = {
   'panel.deletePermanentHint': '只删除插件保存的侧聊、消息与引用，不可恢复；不会删除旧 DSH 会话。',
   'panel.deletePermanentConfirm': '确认永久删除',
   'panel.deleteFailed': '删除失败',
+  'panel.deleteUnknown': '删除结果未知：网络异常，请刷新后确认归档是否仍在。',
   'panel.draft': '草稿',
   'panel.real': '会话',
   'thread.loading': '正在加载会话…',

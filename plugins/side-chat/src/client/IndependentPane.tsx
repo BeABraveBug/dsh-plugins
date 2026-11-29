@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Translate } from './i18n.ts'
 import type { SessionBindingLike, SessionReferenceLike, SessionsServiceLike } from './host-api.ts'
+import { isContextLimitError } from './independent-api.ts'
 import type { IndependentApi } from './independent-api.ts'
 import type { IndependentChat, IndependentChatView, IndependentMessage, ModelChoice } from '../shared/independent.ts'
 import { useIndependentChats } from './use-independent-chats.ts'
@@ -31,7 +32,7 @@ function Thread({ view, t, retry }: { view: IndependentChatView; t: Translate; r
           {message.status === 'pending' ? <p className="side-chat-pane__hint">{t('thread.running')}</p> : null}
           {message.status === 'error' ? (
             <p className="side-chat-pane__error">
-              {message.error?.includes('model-context-exceeded') || message.error?.includes('context_length')
+              {isContextLimitError(message.error)
                 ? t('thread.contextExceeded')
                 : message.error ?? t('thread.agentFailed')}
               {message.role === 'user' && message.requestId !== undefined && retry !== undefined ? (
@@ -64,14 +65,31 @@ function ArchiveBrowser({ api, t, onClose }: { api: IndependentApi; t: Translate
         </div>
         <Thread view={selected} t={t} />
         <p className="side-chat-pane__banner">{selected.chat.status === 'archiving' ? t('thread.archivingWait') : t('thread.archivedReadonly')}</p>
-        {error !== undefined ? <p className="side-chat-pane__error">{t('panel.deleteFailed')}: {error}</p> : null}
+        {error !== undefined ? <p className="side-chat-pane__error">{error}</p> : null}
         {selected.chat.status === 'archived' ? (
           <button
             type="button"
             className="side-chat-pane__quote-clear"
             onClick={() => {
               if (!window.confirm(t('panel.deletePermanentHint'))) return
-              void api.delete(selected.chat.id).then(() => { setError(undefined); setSelected(undefined); setItems(undefined) }).catch(cause => setError(String(cause)))
+              void api.delete(selected.chat.id).then(() => {
+                setError(undefined)
+                setSelected(undefined)
+                setItems(undefined)
+              }).catch(async cause => {
+                try {
+                  const latest = await api.view(selected.chat.id)
+                  if (latest === undefined) {
+                    setError(undefined)
+                    setSelected(undefined)
+                    setItems(undefined)
+                    return
+                  }
+                  setError(`${t('panel.deleteFailed')}: ${cause instanceof Error ? cause.message : String(cause)}`)
+                } catch {
+                  setError(t('panel.deleteUnknown'))
+                }
+              })
             }}
           >
             {t('panel.deletePermanent')}
@@ -210,7 +228,7 @@ export function IndependentPane({ sessionId, t, sessions, api }: {
           {parentGone ? <p className="side-chat-pane__banner">{t('thread.parentArchived')}</p> : null}
           {chats.error !== undefined ? (
             <p className="side-chat-pane__error">
-              {chats.error.includes('model-context-exceeded') || chats.error.includes('context_length')
+              {isContextLimitError(chats.error)
                 ? t('thread.contextExceeded')
                 : chats.error.startsWith('side-chat/model-')
                   ? t('thread.modelFailed')

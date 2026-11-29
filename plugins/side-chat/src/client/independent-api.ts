@@ -11,6 +11,12 @@ import type {
 
 export const INDEPENDENT_RPC_PATH = '/api/side-chat/independent'
 
+/** Host/model diagnostics that mean the prompt exceeded the model capacity. */
+export function isContextLimitError(message: string | undefined): boolean {
+  if (message === undefined) return false
+  return /context[_ ]?length|context[_ ]?window|too many tokens|maximum context|input is too long|model-context-exceeded/i.test(message)
+}
+
 type Envelope<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly error: { readonly code: string; readonly message: string } }

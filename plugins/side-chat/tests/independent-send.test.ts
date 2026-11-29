@@ -47,6 +47,14 @@ describe('independent model gateway', () => {
       .rejects.toThrow('side-chat/model-context-exceeded')
   })
 
+  it('maps a structured context-window failure to the context error', async () => {
+    const llm: LlmStreamLike = { stream: () => (async function* () {
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED', message: 'input is too long for this model' } } }
+    })() }
+    await expect(generateReply(llm, { selection: { provider: 'p', model: 'm' }, messages: [] }))
+      .rejects.toThrow('side-chat/model-context-exceeded')
+  })
+
   it('collects the reply and rejects non-stop finishes', async () => {
     const llm = fakeLlm('reply')
     await expect(generateReply(llm, { selection: { provider: 'p', model: 'm' }, messages: [] }))
