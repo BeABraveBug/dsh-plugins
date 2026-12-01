@@ -31,3 +31,6 @@ plugins/*/docs/references/
 
 # Local plugin worktrees
 /.worktree/
+
+# Local temporary drafts and scratch files.
+docs/temp/
