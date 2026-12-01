@@ -172,6 +172,11 @@ export function IndependentPane({ sessionId, t, sessions, api }: {
   const archivingChats = chats.parent?.chats.filter(item => item.status === 'archiving') ?? []
   const archivedChats = chats.parent?.chats.filter(item => item.status === 'archived') ?? []
   const currentModel = chat?.model
+  const effectiveModel = currentModel ?? chats.models?.default
+  const effectiveModelValue = effectiveModel === undefined ? '' : `${effectiveModel.provider}/${effectiveModel.model}`
+  const effectiveModelName = effectiveModel === undefined
+    ? ''
+    : chats.models?.models.find(item => item.provider === effectiveModel.provider && item.model === effectiveModel.model)?.name ?? effectiveModel.model
 
   const select = (id: string): void => {
     setMenuOpen(false)
@@ -251,17 +256,21 @@ export function IndependentPane({ sessionId, t, sessions, api }: {
                     <span>{t('panel.model')}</span>
                     <select
                       className="side-chat-pane__context-select"
-                      value={currentModel === undefined ? '' : `${currentModel.provider}/${currentModel.model}`}
+                      value={effectiveModelValue}
+                      disabled={effectiveModelValue === ''}
                       onChange={event => {
-                        if (event.target.value === '') { void chats.setModel(undefined); return }
+                        if (event.target.value === '') return
                         const [provider, ...rest] = event.target.value.split('/')
                         const model = rest.join('/')
+                        if (chats.models?.default.provider === provider && chats.models.default.model === model) {
+                          void chats.setModel(undefined)
+                          return
+                        }
                         void chats.setModel({ provider, model })
                       }}
                     >
-                      <option value="">{t('panel.modelDefault')}</option>
-                      {currentModel !== undefined && !(chats.models?.models ?? []).some(item => item.provider === currentModel.provider && item.model === currentModel.model) ? (
-                        <option value={`${currentModel.provider}/${currentModel.model}`}>{currentModel.model}</option>
+                      {effectiveModel !== undefined && !(chats.models?.models ?? []).some(item => item.provider === effectiveModel.provider && item.model === effectiveModel.model) ? (
+                        <option value={effectiveModelValue}>{effectiveModelName}</option>
                       ) : null}
                       {(chats.models?.models ?? []).map(item => (
                         <option key={`${item.provider}/${item.model}`} value={`${item.provider}/${item.model}`}>{item.name}</option>
