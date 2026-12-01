@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## [0.1.5] - 2026-12-02
+
+### Added
+
+- 侧聊模型选择支持思考强度：Host 模型目录返回 reasoning efforts/defaultEffort，界面提供强度选择；无 reasoning 的模型不显示强度项。
+- 选择 DSH 默认模型且强度与默认一致时清除侧聊覆盖，继续跟随 DSH。
+
 ## [0.1.4] - 2026-12-02
 
 ### Fixed

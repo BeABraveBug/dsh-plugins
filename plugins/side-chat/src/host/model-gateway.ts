@@ -4,6 +4,12 @@ export interface LlmStreamLike {
   stream(options: unknown): AsyncIterable<unknown>
   listProviders?(): readonly { id: string; name: string }[]
   listModels?(provider: string): Promise<readonly { provider: string; id: string; name: string; description?: string }[]>
+  resolveModelInfo?(provider: string, model: string): Promise<{
+    reasoning?: {
+      defaultEffort?: string
+      efforts?: readonly { id: string; name: string; description?: string }[]
+    }
+  }>
 }
 
 export interface DefaultModelLike {

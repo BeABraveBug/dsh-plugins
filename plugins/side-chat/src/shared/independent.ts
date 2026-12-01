@@ -6,6 +6,30 @@ export interface ModelChoice {
   readonly reasoningEffort?: string
 }
 
+export interface ModelReasoningEffort {
+  readonly id: string
+  readonly name: string
+  readonly description?: string
+}
+
+export interface ModelReasoning {
+  readonly defaultEffort?: string
+  readonly efforts: readonly ModelReasoningEffort[]
+}
+
+export interface ModelCatalogEntry {
+  readonly provider: string
+  readonly model: string
+  readonly name: string
+  readonly description?: string
+  readonly reasoning?: ModelReasoning
+}
+
+export interface ModelCatalog {
+  readonly default: ModelChoice
+  readonly models: readonly ModelCatalogEntry[]
+}
+
 export interface IndependentQuote {
   readonly id: string
   readonly text: string

@@ -1,5 +1,6 @@
 import { MAX_QUOTES, MAX_QUOTE_CHARS } from './quote-text.ts'
 import type {
+  ModelCatalog,
   IndependentChat,
   IndependentChatView,
   IndependentParentState,
@@ -28,10 +29,7 @@ export class IndependentApiError extends Error {
   }
 }
 
-export interface ModelCatalog {
-  readonly default: ModelChoice
-  readonly models: readonly { provider: string; model: string; name: string; description?: string }[]
-}
+export type { ModelCatalog } from '../shared/independent.ts'
 
 export class IndependentApi {
   private readonly listeners = new Set<() => void>()

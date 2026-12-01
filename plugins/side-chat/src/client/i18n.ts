@@ -35,6 +35,8 @@ export const DICT_ZH: Record<string, string> = {
   'panel.hint': '点击右上角的 + 新建一个侧聊；首次发送时才会调用模型。',
   'panel.model': '模型',
   'panel.modelDefault': '默认模型',
+  'panel.effort': '思考强度',
+  'panel.providerDefault': '服务商默认',
   'panel.deletePermanent': '永久删除侧聊',
   'panel.deletePermanentHint': '只删除插件保存的侧聊、消息与引用，不可恢复；不会删除旧 DSH 会话。',
   'panel.deletePermanentConfirm': '确认永久删除',

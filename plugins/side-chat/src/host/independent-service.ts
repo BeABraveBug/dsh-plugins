@@ -1,9 +1,10 @@
-import type { IndependentChat, IndependentChatView, IndependentStatus, ModelChoice } from '../shared/independent.ts'
+import type { IndependentChat, IndependentChatView, IndependentStatus, ModelChoice, ModelCatalog, ModelCatalogEntry, ModelReasoning } from '../shared/independent.ts'
 import type { DefaultModelLike, LlmStreamLike } from './model-gateway.ts'
 import { generateReply } from './model-gateway.ts'
 import { IndependentStore, IndependentStoreError } from './independent-store.ts'
 
 export class IndependentService {
+  private readonly reasoningCache = new Map<string, ModelReasoning | undefined>()
   private readonly inFlight = new Map<string, Promise<IndependentChatView | undefined>>()
 
   constructor(
@@ -32,16 +33,18 @@ export class IndependentService {
   setModel(chatId: string, model?: ModelChoice): void { this.store.setModel(chatId, model) }
   archived(): readonly IndependentChat[] { return this.store.archived() }
 
-  async models(): Promise<{ default: ModelChoice; models: readonly { provider: string; model: string; name: string; description?: string }[] }> {
-    const entries: { provider: string; model: string; name: string; description?: string }[] = []
+  async models(): Promise<ModelCatalog> {
+    const entries: ModelCatalogEntry[] = []
     for (const provider of this.llm.listProviders?.() ?? []) {
       try {
         for (const model of await this.llm.listModels?.(provider.id) ?? []) {
+          const reasoning = await this.reasoningOf(model.provider, model.id)
           entries.push({
             provider: model.provider,
             model: model.id,
             name: model.name,
             ...(model.description === undefined ? {} : { description: model.description }),
+            ...(reasoning === undefined ? {} : { reasoning }),
           })
         }
       } catch {
@@ -49,6 +52,30 @@ export class IndependentService {
       }
     }
     return { default: this.defaultModel.currentSelection(), models: entries }
+  }
+
+  private async reasoningOf(provider: string, model: string): Promise<ModelReasoning | undefined> {
+    const key = `${provider}/${model}`
+    if (this.reasoningCache.has(key)) return this.reasoningCache.get(key)
+    let reasoning: ModelReasoning | undefined
+    try {
+      const info = await this.llm.resolveModelInfo?.(provider, model)
+      const raw = info?.reasoning
+      if (raw !== undefined) {
+        reasoning = {
+          ...(raw.defaultEffort === undefined ? {} : { defaultEffort: raw.defaultEffort }),
+          efforts: (raw.efforts ?? []).map(effort => ({
+            id: effort.id,
+            name: effort.name,
+            ...(effort.description === undefined ? {} : { description: effort.description }),
+          })),
+        }
+      }
+    } catch {
+      reasoning = undefined
+    }
+    this.reasoningCache.set(key, reasoning)
+    return reasoning
   }
 
   /** Host-owned management state: archived is terminal; archive waits for in-flight work. */

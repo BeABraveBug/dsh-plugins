@@ -174,9 +174,14 @@ export function IndependentPane({ sessionId, t, sessions, api }: {
   const currentModel = chat?.model
   const effectiveModel = currentModel ?? chats.models?.default
   const effectiveModelValue = effectiveModel === undefined ? '' : `${effectiveModel.provider}/${effectiveModel.model}`
-  const effectiveModelName = effectiveModel === undefined
-    ? ''
-    : chats.models?.models.find(item => item.provider === effectiveModel.provider && item.model === effectiveModel.model)?.name ?? effectiveModel.model
+  const effectiveEntry = effectiveModel === undefined
+    ? undefined
+    : chats.models?.models.find(item => item.provider === effectiveModel.provider && item.model === effectiveModel.model)
+  const effectiveModelName = effectiveEntry?.name ?? effectiveModel?.model ?? ''
+  const reasoning = effectiveEntry?.reasoning
+  const defaultEffort = reasoning?.defaultEffort
+  const selectedEffort = currentModel?.reasoningEffort ?? defaultEffort
+  const effortOptions = reasoning?.efforts ?? []
 
   const select = (id: string): void => {
     setMenuOpen(false)
@@ -277,6 +282,39 @@ export function IndependentPane({ sessionId, t, sessions, api }: {
                       ))}
                     </select>
                   </label>
+                  {reasoning === undefined || effortOptions.length === 0 ? null : (
+                    <label className="side-chat-pane__context">
+                      <span>{t('panel.effort')}</span>
+                      <select
+                        className="side-chat-pane__context-select"
+                        value={selectedEffort ?? ''}
+                        onChange={event => {
+                          if (effectiveModel === undefined) return
+                          const effort = event.target.value
+                          const isDefaultModel = chats.models?.default.provider === effectiveModel.provider
+                            && chats.models.default.model === effectiveModel.model
+                          const defaultSelectedEffort = chats.models?.default.reasoningEffort ?? defaultEffort
+                          if (isDefaultModel && effort === (defaultSelectedEffort ?? '')) {
+                            void chats.setModel(undefined)
+                            return
+                          }
+                          void chats.setModel({
+                            provider: effectiveModel.provider,
+                            model: effectiveModel.model,
+                            ...(effort === '' ? {} : { reasoningEffort: effort }),
+                          })
+                        }}
+                      >
+                        {defaultEffort === undefined ? <option value="">{t('panel.providerDefault')}</option> : null}
+                        {selectedEffort !== undefined && !effortOptions.some(effort => effort.id === selectedEffort) ? (
+                          <option value={selectedEffort}>{selectedEffort}</option>
+                        ) : null}
+                        {effortOptions.map(effort => (
+                          <option key={effort.id} value={effort.id}>{effort.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                   {chat.pendingQuotes.length === 0 ? null : (
                     <div className="side-chat-pane__quotes-head">
                       <span>{t('quote.pending', { count: chat.pendingQuotes.length })}</span>

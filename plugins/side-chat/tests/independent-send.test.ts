@@ -250,3 +250,23 @@ describe('in-flight request ownership', () => {
     expect(viewB?.messages.some(message => message.text.includes('A'))).toBe(false)
   })
 })
+
+describe('model catalog reasoning', () => {
+  it('includes reasoning efforts and default effort from the host resolver', async () => {
+    const llm: LlmStreamLike = {
+      stream: () => (async function* () { yield { type: 'finish', reason: { kind: 'stop' } } })(),
+      listProviders: () => [{ id: 'p', name: 'P' }],
+      listModels: async () => [{ provider: 'p', id: 'm', name: 'Model M' }],
+      resolveModelInfo: async () => ({ reasoning: { defaultEffort: 'medium', efforts: [{ id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' }] } }),
+    }
+    const db = new IndependentStore(':memory:', { now: () => 1 })
+    const api = new IndependentService(db, llm, { currentSelection: () => ({ provider: 'p', model: 'm' }) })
+    await expect(api.models()).resolves.toEqual({
+      default: { provider: 'p', model: 'm' },
+      models: [{
+        provider: 'p', model: 'm', name: 'Model M',
+        reasoning: { defaultEffort: 'medium', efforts: [{ id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' }] },
+      }],
+    })
+  })
+})
