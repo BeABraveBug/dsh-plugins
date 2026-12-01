@@ -496,3 +496,23 @@
   padding: 0;
   list-style: none;
 }
+
+.side-chat-pane__model-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.side-chat-pane__model-field {
+  display: flex;
+  flex: 1 1 130px;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.side-chat-pane__model-field .side-chat-pane__context-select {
+  width: 100%;
+}

@@ -252,6 +252,20 @@ describe('in-flight request ownership', () => {
 })
 
 describe('model catalog reasoning', () => {
+  it('keeps the default model with its reasoning even when no provider lists it', async () => {
+    const llm: LlmStreamLike = {
+      stream: () => (async function* () { yield { type: 'finish', reason: { kind: 'stop' } } })(),
+      listProviders: () => [],
+      resolveModelInfo: async () => ({ reasoning: { defaultEffort: 'high', efforts: [{ id: 'high', name: 'High' }] } }),
+    }
+    const db = new IndependentStore(':memory:', { now: () => 1 })
+    const api = new IndependentService(db, llm, { currentSelection: () => ({ provider: 'p', model: 'default' }) })
+    await expect(api.models()).resolves.toEqual({
+      default: { provider: 'p', model: 'default' },
+      models: [{ provider: 'p', model: 'default', name: 'default', reasoning: { defaultEffort: 'high', efforts: [{ id: 'high', name: 'High' }] } }],
+    })
+  })
+
   it('includes reasoning efforts and default effort from the host resolver', async () => {
     const llm: LlmStreamLike = {
       stream: () => (async function* () { yield { type: 'finish', reason: { kind: 'stop' } } })(),

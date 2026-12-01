@@ -37,6 +37,7 @@ export const DICT_ZH: Record<string, string> = {
   'panel.modelDefault': '默认模型',
   'panel.effort': '思考强度',
   'panel.providerDefault': '服务商默认',
+  'panel.noEffort': '该模型无推理等级',
   'panel.deletePermanent': '永久删除侧聊',
   'panel.deletePermanentHint': '只删除插件保存的侧聊、消息与引用，不可恢复；不会删除旧 DSH 会话。',
   'panel.deletePermanentConfirm': '确认永久删除',

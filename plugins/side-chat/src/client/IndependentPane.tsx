@@ -257,39 +257,40 @@ export function IndependentPane({ sessionId, t, sessions, api }: {
               {chat?.status === 'archiving' ? <p className="side-chat-pane__banner">{t('thread.archivingWait')}</p> : null}
               {chat?.status === 'open' ? (
                 <div className="side-chat-pane__composer">
-                  <label className="side-chat-pane__context">
-                    <span>{t('panel.model')}</span>
-                    <select
-                      className="side-chat-pane__context-select"
-                      value={effectiveModelValue}
-                      disabled={effectiveModelValue === ''}
-                      onChange={event => {
-                        if (event.target.value === '') return
-                        const [provider, ...rest] = event.target.value.split('/')
-                        const model = rest.join('/')
-                        if (chats.models?.default.provider === provider && chats.models.default.model === model) {
-                          void chats.setModel(undefined)
-                          return
-                        }
-                        void chats.setModel({ provider, model })
-                      }}
-                    >
-                      {effectiveModel !== undefined && !(chats.models?.models ?? []).some(item => item.provider === effectiveModel.provider && item.model === effectiveModel.model) ? (
-                        <option value={effectiveModelValue}>{effectiveModelName}</option>
-                      ) : null}
-                      {(chats.models?.models ?? []).map(item => (
-                        <option key={`${item.provider}/${item.model}`} value={`${item.provider}/${item.model}`}>{item.name}</option>
-                      ))}
-                    </select>
-                  </label>
-                  {reasoning === undefined || effortOptions.length === 0 ? null : (
-                    <label className="side-chat-pane__context">
+                  <div className="side-chat-pane__model-row">
+                    <label className="side-chat-pane__model-field">
+                      <span>{t('panel.model')}</span>
+                      <select
+                        className="side-chat-pane__context-select"
+                        value={effectiveModelValue}
+                        disabled={effectiveModelValue === ''}
+                        onChange={event => {
+                          if (event.target.value === '') return
+                          const [provider, ...rest] = event.target.value.split('/')
+                          const model = rest.join('/')
+                          if (chats.models?.default.provider === provider && chats.models.default.model === model) {
+                            void chats.setModel(undefined)
+                            return
+                          }
+                          void chats.setModel({ provider, model })
+                        }}
+                      >
+                        {effectiveModel !== undefined && !(chats.models?.models ?? []).some(item => item.provider === effectiveModel.provider && item.model === effectiveModel.model) ? (
+                          <option value={effectiveModelValue}>{effectiveModelName}</option>
+                        ) : null}
+                        {(chats.models?.models ?? []).map(item => (
+                          <option key={`${item.provider}/${item.model}`} value={`${item.provider}/${item.model}`}>{item.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="side-chat-pane__model-field">
                       <span>{t('panel.effort')}</span>
                       <select
                         className="side-chat-pane__context-select"
                         value={selectedEffort ?? ''}
+                        disabled={reasoning === undefined}
                         onChange={event => {
-                          if (effectiveModel === undefined) return
+                          if (effectiveModel === undefined || reasoning === undefined) return
                           const effort = event.target.value
                           const isDefaultModel = chats.models?.default.provider === effectiveModel.provider
                             && chats.models.default.model === effectiveModel.model
@@ -305,7 +306,8 @@ export function IndependentPane({ sessionId, t, sessions, api }: {
                           })
                         }}
                       >
-                        {defaultEffort === undefined ? <option value="">{t('panel.providerDefault')}</option> : null}
+                        {reasoning === undefined ? <option value="">{t('panel.noEffort')}</option> : null}
+                        {reasoning !== undefined && defaultEffort === undefined ? <option value="">{t('panel.providerDefault')}</option> : null}
                         {selectedEffort !== undefined && !effortOptions.some(effort => effort.id === selectedEffort) ? (
                           <option value={selectedEffort}>{selectedEffort}</option>
                         ) : null}
@@ -314,7 +316,7 @@ export function IndependentPane({ sessionId, t, sessions, api }: {
                         ))}
                       </select>
                     </label>
-                  )}
+                  </div>
                   {chat.pendingQuotes.length === 0 ? null : (
                     <div className="side-chat-pane__quotes-head">
                       <span>{t('quote.pending', { count: chat.pendingQuotes.length })}</span>

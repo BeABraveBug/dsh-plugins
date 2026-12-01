@@ -51,7 +51,17 @@ export class IndependentService {
         // Unlisted providers remain selectable by explicit id through existing chat state.
       }
     }
-    return { default: this.defaultModel.currentSelection(), models: entries }
+    const defaultSelection = this.defaultModel.currentSelection()
+    if (!entries.some(entry => entry.provider === defaultSelection.provider && entry.model === defaultSelection.model)) {
+      const reasoning = await this.reasoningOf(defaultSelection.provider, defaultSelection.model)
+      entries.unshift({
+        provider: defaultSelection.provider,
+        model: defaultSelection.model,
+        name: defaultSelection.model,
+        ...(reasoning === undefined ? {} : { reasoning }),
+      })
+    }
+    return { default: defaultSelection, models: entries }
   }
 
   private async reasoningOf(provider: string, model: string): Promise<ModelReasoning | undefined> {
